@@ -9,6 +9,10 @@
 - **Build Command**: npm install
 - **Start Command**: npm start
 
+### Alternative Render Configuration (if tsx issues persist):
+- **Build Command**: npm install && npm run build
+- **Start Command**: npm run start:prod
+
 ### Environment Variables:
 Set these in your Render dashboard:
 
