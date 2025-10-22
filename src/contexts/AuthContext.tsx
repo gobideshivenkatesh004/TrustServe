@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import api from '../services/api';
 
 export interface User {
   id: string;
@@ -16,6 +17,7 @@ export interface User {
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
+  isLoading: boolean;
   login: (email: string, password: string, role?: string) => Promise<boolean>;
   register: (userData: Partial<User>, password: string) => Promise<boolean>;
   logout: () => void;
@@ -44,10 +46,12 @@ const verifyPassword = (password: string, hash: string): boolean => {
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     const savedUser = localStorage.getItem('trustserve_user');
-    if (savedUser) {
+    const token = localStorage.getItem('trustserve_token');
+    if (savedUser && token) {
       try {
         const userData = JSON.parse(savedUser);
         setUser(userData);
@@ -56,63 +60,38 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.error('Error parsing saved user:', error);
         localStorage.removeItem('trustserve_user');
       }
+    } else {
+      // Ensure we don't consider a stale local-only session authenticated
+      setUser(null);
+      setIsAuthenticated(false);
     }
+    setIsLoading(false);
   }, []);
 
   const login = async (email: string, password: string, role?: string): Promise<boolean> => {
     try {
-      // Check existing users from localStorage
-      const users = JSON.parse(localStorage.getItem('trustserve_users') || '[]');
-      const foundUser = users.find((u: User) => u.email === email);
-      
-      if (foundUser && foundUser.passwordHash) {
-        if (verifyPassword(password, foundUser.passwordHash)) {
-          const { passwordHash, ...userWithoutPassword } = foundUser;
-          setUser(userWithoutPassword);
+      const resp = await api.login(email, password);
+      if (resp?.token) {
+        localStorage.setItem('trustserve_token', resp.token);
+        const me = await api.getCurrentUser();
+        if (me && me._id) {
+          const mappedUser: User = {
+            id: me._id,
+            name: me.name,
+            email: me.email,
+            role: me.role,
+            phone: me.phone,
+            address: me.address,
+            skills: me.skills,
+            rating: me.rating,
+            verified: me.verified
+          };
+          setUser(mappedUser);
           setIsAuthenticated(true);
-          localStorage.setItem('trustserve_user', JSON.stringify(userWithoutPassword));
+          localStorage.setItem('trustserve_user', JSON.stringify(mappedUser));
           return true;
         }
       }
-
-      // Demo users for testing (with proper password hashing)
-      const demoUsers = [
-        { 
-          id: '1', 
-          name: 'John Doe', 
-          email: 'customer@test.com', 
-          role: 'customer', 
-          phone: '9876543210', 
-          passwordHash: hashPassword('123456')
-        },
-        { 
-          id: '2', 
-          name: 'Mike Smith', 
-          email: 'tech@test.com', 
-          role: 'technician', 
-          skills: ['electrician'], 
-          rating: 4.5, 
-          verified: true,
-          passwordHash: hashPassword('123456')
-        },
-        {
-          id: 'admin-001',
-          name: 'Admin User',
-          email: 'gobideshivenkatesh004@gmail.com',
-          role: 'admin',
-          passwordHash: hashPassword('IBM@2025')
-        }
-      ];
-
-      const demoUser = demoUsers.find(u => u.email === email);
-      if (demoUser && verifyPassword(password, demoUser.passwordHash)) {
-        const { passwordHash, ...userWithoutPassword } = demoUser;
-        setUser(userWithoutPassword);
-        setIsAuthenticated(true);
-        localStorage.setItem('trustserve_user', JSON.stringify(userWithoutPassword));
-        return true;
-      }
-
       return false;
     } catch (error) {
       console.error('Login error:', error);
@@ -122,35 +101,37 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = async (userData: Partial<User>, password: string): Promise<boolean> => {
     try {
-      const users = JSON.parse(localStorage.getItem('trustserve_users') || '[]');
-      
-      // Check if user already exists
-      const existingUser = users.find((u: User) => u.email === userData.email);
-      if (existingUser) {
-        return false;
-      }
-
-      const newUser: User = {
-        id: Date.now().toString(),
-        name: userData.name || '',
-        email: userData.email || '',
+      const resp = await api.register({
+        name: userData.name,
+        email: userData.email,
+        password,
         role: userData.role || 'customer',
         phone: userData.phone,
-        skills: userData.skills,
-        rating: userData.role === 'technician' ? 0 : undefined,
-        verified: userData.role === 'technician' ? false : undefined,
-        passwordHash: hashPassword(password)
-      };
-
-      users.push(newUser);
-      localStorage.setItem('trustserve_users', JSON.stringify(users));
-      
-      const { passwordHash, ...userWithoutPassword } = newUser;
-      setUser(userWithoutPassword);
-      setIsAuthenticated(true);
-      localStorage.setItem('trustserve_user', JSON.stringify(userWithoutPassword));
-      
-      return true;
+        address: userData.address,
+        skills: userData.skills
+      });
+      if (resp?.token) {
+        localStorage.setItem('trustserve_token', resp.token);
+        const me = await api.getCurrentUser();
+        if (me && me._id) {
+          const mappedUser: User = {
+            id: me._id,
+            name: me.name,
+            email: me.email,
+            role: me.role,
+            phone: me.phone,
+            address: me.address,
+            skills: me.skills,
+            rating: me.rating,
+            verified: me.verified
+          };
+          setUser(mappedUser);
+          setIsAuthenticated(true);
+          localStorage.setItem('trustserve_user', JSON.stringify(mappedUser));
+          return true;
+        }
+      }
+      return false;
     } catch (error) {
       console.error('Registration error:', error);
       return false;
@@ -161,6 +142,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
     setIsAuthenticated(false);
     localStorage.removeItem('trustserve_user');
+    localStorage.removeItem('trustserve_token');
   };
 
   const updateUser = (updates: Partial<User>) => {
@@ -179,7 +161,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated, login, register, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, isAuthenticated, isLoading, login, register, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );

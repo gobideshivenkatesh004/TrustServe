@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle, Clock, MapPin, Wrench, User, Truck, Receipt, IndianRupee, CreditCard } from 'lucide-react';
+import { CheckCircle, Clock, MapPin, Wrench, User, Truck, Receipt, IndianRupee } from 'lucide-react';
 import { Booking, useData } from '../../contexts/DataContext';
 
 interface OrderTrackingProps {
@@ -133,7 +133,7 @@ const OrderTracking: React.FC<OrderTrackingProps> = ({ booking }) => {
       </div>
 
       {/* Invoice Summary */}
-      {booking.invoice && (
+      {booking.invoice ? (
         <div className="mt-6 p-4 bg-gray-50 rounded-lg border">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center space-x-2">
@@ -163,12 +163,17 @@ const OrderTracking: React.FC<OrderTrackingProps> = ({ booking }) => {
             <div className="flex justify-between"><span>Tax</span><span>₹{booking.invoice.tax.toLocaleString()}</span></div>
             <div className="flex justify-between font-semibold border-t pt-2 mt-2"><span>Total</span><span className="text-blue-600">₹{booking.invoice.total.toLocaleString()}</span></div>
           </div>
-          {!booking.invoice.paid && (
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button onClick={() => markInvoicePaid(booking.id, 'card')} className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm flex items-center"><CreditCard className="h-4 w-4 mr-2" />Pay by Card</button>
-              <button onClick={() => markInvoicePaid(booking.id, 'upi')} className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm flex items-center"><IndianRupee className="h-4 w-4 mr-2" />Pay UPI</button>
-            </div>
-          )}
+          {/* Payment buttons intentionally omitted in this summary section */}
+        </div>
+      ) : (
+        <div className="mt-6 p-4 bg-yellow-50 rounded-lg border border-yellow-200">
+          <div className="flex items-center space-x-2">
+            <Receipt className="h-5 w-5 text-yellow-600" />
+            <h4 className="text-sm font-medium text-yellow-900">No Invoice Available</h4>
+          </div>
+          <p className="text-sm text-yellow-700 mt-1">
+            Invoice has not been generated yet. Please wait for the technician to complete the service and generate an invoice.
+          </p>
         </div>
       )}
 

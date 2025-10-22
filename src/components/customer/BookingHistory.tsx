@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { Star, Calendar, Clock, MapPin, Eye, User, Image, Video, Upload } from 'lucide-react';
+import { Star, Calendar, MapPin, Eye, User, Image, Video, Upload } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
 import OrderTracking from './OrderTracking';
+import OrderDetails from './OrderDetails';
 
 const BookingHistory = () => {
   const [selectedBooking, setSelectedBooking] = useState<string | null>(null);
   const [selectedBookingForTracking, setSelectedBookingForTracking] = useState<string | null>(null);
+  const [selectedOrderDetails, setSelectedOrderDetails] = useState<string | null>(null);
   const [rating, setRating] = useState(5);
   const [review, setReview] = useState('');
   const [uploadedImages, setUploadedImages] = useState<File[]>([]);
@@ -14,7 +16,23 @@ const BookingHistory = () => {
   const [imagePreviewUrls, setImagePreviewUrls] = useState<string[]>([]);
   const [videoPreviewUrls, setVideoPreviewUrls] = useState<string[]>([]);
   const { user } = useAuth();
-  const { bookings, addFeedback, getTechnicians } = useData();
+  const { bookings, addFeedback, getTechnicians, feedback: feedbackList } = useData();
+  
+  const getCustomerDisplayAmount = (booking: any) => {
+    if (booking.invoice) {
+      return Number(booking.invoice.total || 0);
+    }
+    return Number(booking.price || 0);
+  };
+
+  const formatDateDDMMYYYY = (dateString: string) => {
+    const d = new Date(dateString);
+    if (Number.isNaN(d.getTime())) return dateString;
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    return `${day}/${month}/${year}`;
+  };
 
   const getTechnicianName = (technicianId: string) => {
     const technicians = getTechnicians();
@@ -102,6 +120,26 @@ const BookingHistory = () => {
     .filter(booking => booking.customerId === user?.id)
     .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
+  const handleSubmitReview = (bookingId: string) => {
+    const booking = bookings.find(b => b.id === bookingId);
+    const feedbackData = {
+      bookingId,
+      technicianId: booking?.technicianId || '',
+      rating,
+      review,
+      images: imagePreviewUrls,
+      videos: videoPreviewUrls
+    };
+    
+    addFeedback(feedbackData);
+    setRating(5);
+    setReview('');
+    setUploadedImages([]);
+    setUploadedVideos([]);
+    setImagePreviewUrls([]);
+    setVideoPreviewUrls([]);
+  };
+
   const handleSubmitFeedback = (bookingId: string) => {
     // Convert uploaded files to URLs for storage
     const imageUrls = imagePreviewUrls;
@@ -137,6 +175,16 @@ const BookingHistory = () => {
     }
   };
 
+  // Show OrderDetails page if an order is selected
+  if (selectedOrderDetails) {
+    return (
+      <OrderDetails 
+        bookingId={selectedOrderDetails} 
+        onBack={() => setSelectedOrderDetails(null)} 
+      />
+    );
+  }
+
   return (
     <div className="space-y-4">
       {/* Order Tracking for Selected Booking */}
@@ -159,7 +207,10 @@ const BookingHistory = () => {
 
       {userBookings.map((booking) => (
         <div key={booking.id} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
-          <div className="flex justify-between items-start mb-4">
+          <div 
+            className="flex justify-between items-start mb-4 cursor-pointer"
+            onClick={() => setSelectedOrderDetails(booking.id)}
+          >
             <div className="flex-1">
               <div className="flex items-center space-x-3 mb-2">
                 <h3 className="text-lg font-semibold capitalize text-gray-900">
@@ -173,11 +224,7 @@ const BookingHistory = () => {
               <div className="grid md:grid-cols-2 gap-4 text-sm text-gray-600">
                 <div className="flex items-center space-x-2">
                   <Calendar className="h-4 w-4" />
-                  <span>{booking.date}</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <Clock className="h-4 w-4" />
-                  <span>{booking.time}</span>
+                  <span>{formatDateDDMMYYYY(booking.date)}</span>
                 </div>
                 <div className="flex items-center space-x-2 md:col-span-2">
                   <MapPin className="h-4 w-4" />
@@ -198,35 +245,50 @@ const BookingHistory = () => {
               )}
             </div>
 
-            <div className="text-right space-y-2">
+            <div className="text-right">
               <div className="text-lg font-bold text-blue-600 mb-2">
-                ₹{booking.price}
+                ₹{getCustomerDisplayAmount(booking)}
               </div>
-              
-              {/* Track Order Button */}
-              <button
-                onClick={() => setSelectedBookingForTracking(
-                  selectedBookingForTracking === booking.id ? null : booking.id
-                )}
-                className="flex items-center space-x-1 text-blue-600 hover:text-blue-700 text-sm font-medium"
-              >
-                <Eye className="h-4 w-4" />
-                <span>
-                  {selectedBookingForTracking === booking.id ? 'Hide Tracking' : 'Track Order'}
-                </span>
-              </button>
-
-              {/* Review Button for Completed Bookings */}
-              {booking.status === 'completed' && (
-                <button
-                  onClick={() => setSelectedBooking(selectedBooking === booking.id ? null : booking.id)}
-                  className="text-green-600 hover:text-green-700 text-sm font-medium"
-                >
-                  {selectedBooking === booking.id ? 'Cancel Review' : 'Leave Review'}
-                </button>
-              )}
+              <div className="text-xs text-gray-500">
+                Click to view details
+              </div>
             </div>
           </div>
+
+          {/* Existing Feedback (if any) */}
+          {feedbackList.find(f => f.bookingId === booking.id) && (
+            <div className="border-t pt-4 mt-4">
+              <h4 className="font-medium text-gray-900 mb-2">Your Review</h4>
+              {(() => {
+                const fb = feedbackList.find(f => f.bookingId === booking.id)!;
+                return (
+                  <div className="space-y-2">
+                    <div className="flex items-center space-x-1">
+                      {[1,2,3,4,5].map(i => (
+                        <span key={i} className={`text-lg ${i <= fb.rating ? 'text-yellow-400' : 'text-gray-300'}`}>⭐</span>
+                      ))}
+                      <span className="text-sm text-gray-600">({fb.rating}/5)</span>
+                    </div>
+                    <p className="text-gray-700 text-sm">{fb.review}</p>
+                    {(fb.images && fb.images.length > 0) && (
+                      <div className="grid grid-cols-3 gap-2 mt-2">
+                        {fb.images.map((url, idx) => (
+                          <img key={idx} src={url} alt={`Image ${idx+1}`} className="w-full h-20 object-cover rounded border" onError={(e)=>{(e.currentTarget as HTMLImageElement).style.display='none';}} />
+                        ))}
+                      </div>
+                    )}
+                    {(fb.videos && fb.videos.length > 0) && (
+                      <div className="grid grid-cols-2 gap-2 mt-2">
+                        {fb.videos.map((url, idx) => (
+                          <video key={idx} src={url} controls className="w-full h-20 object-cover rounded border" onError={(e)=>{(e.currentTarget as HTMLVideoElement).style.display='none';}} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
 
           {/* Feedback Form */}
           {selectedBooking === booking.id && (

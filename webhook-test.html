@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Razorpay Webhook Test</title>
+</head>
+<body>
+    <h1>Razorpay Webhook Integration Test</h1>
+    <p>This page tests the complete Razorpay integration with webhooks:</p>
+    
+    <div>
+        <h3>Test Steps:</h3>
+        <ol>
+            <li>Click "Test Payment" to create a booking and open Razorpay popup</li>
+            <li>Complete payment in Razorpay (use test cards)</li>
+            <li>Check server logs for webhook events</li>
+            <li>Verify booking status updates automatically</li>
+        </ol>
+    </div>
+    
+    <button id="test-payment">Test Complete Payment Flow</button>
+    <div id="status"></div>
+    
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <script>
+        document.getElementById('test-payment').addEventListener('click', async function() {
+            const statusDiv = document.getElementById('status');
+            statusDiv.innerHTML = '<p>Creating test booking...</p>';
+            
+            try {
+                // Step 1: Create a test booking
+                const bookingResponse = await fetch('http://localhost:5000/api/bookings', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Authorization': 'Bearer YOUR_TOKEN_HERE' // Replace with actual token
+                    },
+                    body: JSON.stringify({
+                        customerId: 'test_customer',
+                        technicianId: 'test_technician',
+                        serviceType: 'plumbing',
+                        date: new Date().toISOString().split('T')[0],
+                        time: '09:00',
+                        status: 'pending',
+                        customerName: 'Test User',
+                        customerPhone: '9999999999',
+                        customerAddress: 'Test Address',
+                        notes: 'Test booking for webhook',
+                        price: 100
+                    })
+                });
+                
+                if (!bookingResponse.ok) {
+                    throw new Error('Failed to create booking');
+                }
+                
+                const booking = await bookingResponse.json();
+                statusDiv.innerHTML = '<p>Booking created: ' + booking._id + '</p>';
+                
+                // Step 2: Create Razorpay order with booking ID
+                const orderResponse = await fetch('http://localhost:5000/api/payments/create-order', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        amount: 4900,
+                        currency: 'INR',
+                        receipt: 'booking_' + booking._id,
+                        bookingId: booking._id
+                    })
+                });
+                
+                if (!orderResponse.ok) {
+                    throw new Error('Failed to create order');
+                }
+                
+                const order = await orderResponse.json();
+                statusDiv.innerHTML += '<p>Order created: ' + order.id + '</p>';
+                
+                // Step 3: Open Razorpay popup
+                const options = {
+                    key: 'rzp_test_RU2MGDN4kzqoZg',
+                    amount: 4900,
+                    currency: 'INR',
+                    name: 'TrustServe',
+                    description: 'Test Booking Fee',
+                    order_id: order.id,
+                    handler: function(response) {
+                        statusDiv.innerHTML += '<p style="color: green;">Payment successful! Check server logs for webhook events.</p>';
+                        console.log('Payment response:', response);
+                    },
+                    modal: {
+                        ondismiss: function() {
+                            statusDiv.innerHTML += '<p style="color: orange;">Payment cancelled</p>';
+                        }
+                    },
+                    theme: { color: '#2563EB' }
+                };
+                
+                const rzp = new Razorpay(options);
+                rzp.open();
+                
+            } catch (error) {
+                statusDiv.innerHTML = '<p style="color: red;">Error: ' + error.message + '</p>';
+                console.error('Test error:', error);
+            }
+        });
+    </script>
+</body>
+</html>

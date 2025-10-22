@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Razorpay Test</title>
+</head>
+<body>
+    <h1>Razorpay Integration Test</h1>
+    <button id="test-payment">Test Payment (₹49)</button>
+    
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <script>
+        document.getElementById('test-payment').addEventListener('click', async function() {
+            try {
+                console.log('Creating test order...');
+                
+                // Create order via your API
+                const response = await fetch('http://localhost:5000/api/payments/create-order', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        amount: 4900,
+                        currency: 'INR',
+                        receipt: 'test_booking_fee'
+                    })
+                });
+                
+                const order = await response.json();
+                console.log('Order created:', order);
+                
+                // Open Razorpay popup
+                const options = {
+                    key: 'rzp_test_RU2MGDN4kzqoZg',
+                    amount: 4900,
+                    currency: 'INR',
+                    name: 'TrustServe',
+                    description: 'Test Booking Fee',
+                    order_id: order.id,
+                    handler: function(response) {
+                        console.log('Payment successful:', response);
+                        alert('Payment successful! Check console for details.');
+                    },
+                    modal: {
+                        ondismiss: function() {
+                            console.log('Payment cancelled');
+                            alert('Payment cancelled');
+                        }
+                    },
+                    theme: { color: '#2563EB' }
+                };
+                
+                console.log('Opening Razorpay with options:', options);
+                const rzp = new Razorpay(options);
+                rzp.open();
+                
+            } catch (error) {
+                console.error('Test payment error:', error);
+                alert('Error: ' + error.message);
+            }
+        });
+    </script>
+</body>
+</html>

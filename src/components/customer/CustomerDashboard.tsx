@@ -5,6 +5,7 @@ import { useData } from '../../contexts/DataContext';
 import ServiceBooking from './ServiceBooking';
 import BookingHistory from './BookingHistory';
 import OrderTracking from './OrderTracking';
+import OrderDetails from './OrderDetails';
 import { useToast } from '../../contexts/ToastContext';
 import Logo from '../ui/Logo';
 
@@ -12,6 +13,7 @@ const CustomerDashboard = () => {
   const [activeTab, setActiveTab] = useState('book-service');
   const [showBooking, setShowBooking] = useState(false);
   const [selectedBookingForTracking, setSelectedBookingForTracking] = useState<string | null>(null);
+  const [selectedOrderDetails, setSelectedOrderDetails] = useState<string | null>(null);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [profileForm, setProfileForm] = useState({
     name: '',
@@ -21,6 +23,13 @@ const CustomerDashboard = () => {
   const { user, logout, updateUser } = useAuth();
   const { bookings, getTechnicians } = useData();
   const { addToast } = useToast();
+
+  const getCustomerDisplayAmount = (booking: any) => {
+    if (booking.invoice) {
+      return Number(booking.invoice.total || 0);
+    }
+    return Number(booking.price || 0);
+  };
 
   const getTechnicianName = (technicianId: string) => {
     const technicians = getTechnicians();
@@ -97,6 +106,21 @@ const CustomerDashboard = () => {
       [name]: value
     }));
   };
+
+  const handleBookingSuccess = () => {
+    // Navigate to My Bookings section after successful booking
+    setActiveTab('my-bookings');
+  };
+
+  // Show OrderDetails page if an order is selected
+  if (selectedOrderDetails) {
+    return (
+      <OrderDetails 
+        bookingId={selectedOrderDetails} 
+        onBack={() => setSelectedOrderDetails(null)} 
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -176,7 +200,7 @@ const CustomerDashboard = () => {
               <div className="space-y-6">
                 <div className="bg-white rounded-lg shadow-sm p-6">
                   <h2 className="text-2xl font-bold text-gray-900 mb-6">Book a Service</h2>
-                  <ServiceBooking />
+                  <ServiceBooking onBookingSuccess={handleBookingSuccess} />
                 </div>
               </div>
             )}
@@ -207,7 +231,10 @@ const CustomerDashboard = () => {
                   <div className="space-y-4">
                     {userBookings.filter(b => b.status !== 'completed').map((booking) => (
                       <div key={booking.id} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
-                        <div className="flex justify-between items-start mb-4">
+                        <div 
+                          className="flex justify-between items-start mb-4 cursor-pointer"
+                          onClick={() => setSelectedOrderDetails(booking.id)}
+                        >
                           <div className="flex-1">
                             <div className="flex items-center space-x-3 mb-2">
                               <h3 className="font-semibold capitalize">{booking.serviceType}</h3>
@@ -232,19 +259,11 @@ const CustomerDashboard = () => {
                           </div>
                           <div className="text-right">
                             <div className="text-lg font-bold text-blue-600 mb-2">
-                              ₹{booking.price}
+                              ₹{getCustomerDisplayAmount(booking)}
                             </div>
-                            <button
-                              onClick={() => setSelectedBookingForTracking(
-                                selectedBookingForTracking === booking.id ? null : booking.id
-                              )}
-                              className="flex items-center space-x-1 text-blue-600 hover:text-blue-700 text-sm font-medium"
-                            >
-                              <Eye className="h-4 w-4" />
-                              <span>
-                                {selectedBookingForTracking === booking.id ? 'Hide Tracking' : 'Track Order'}
-                              </span>
-                            </button>
+                            <div className="text-xs text-gray-500">
+                              Click to view details
+                            </div>
                           </div>
                         </div>
                       </div>

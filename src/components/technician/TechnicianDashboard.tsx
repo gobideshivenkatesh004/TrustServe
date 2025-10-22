@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { Wrench, Calendar, Star, Settings, LogOut, CheckCircle, Clock, AlertCircle, Edit, Save, X, Receipt, Plus, IndianRupee } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
+import DocumentUpload from './DocumentUpload';
+import AvailabilityManager from './AvailabilityManager';
 import { useToast } from '../../contexts/ToastContext';
+import api from '../../services/api';
 import Logo from '../ui/Logo';
 
 const TechnicianDashboard = () => {
@@ -14,8 +17,9 @@ const TechnicianDashboard = () => {
     skills: [] as string[]
   });
   const { user, logout, updateUser } = useAuth();
-  const { bookings, updateBooking, createOrUpdateInvoice } = useData();
-  const [invoiceDraft, setInvoiceDraft] = useState<{[id: string]: { items: { description: string; quantity: number; unitPrice: number }[]; platformFeePct: number; taxPct: number }}>({});
+  const { bookings, updateBooking, createOrUpdateInvoice, markInvoicePaid } = useData();
+  const [invoiceDraft, setInvoiceDraft] = useState<{[id: string]: { items: { description: string; quantity: number; unitPrice: number }[]; platformFee: number; taxPct: number; editing?: boolean }}>({});
+  const [paidJustSetByBookingId, setPaidJustSetByBookingId] = useState<Record<string, boolean>>({});
   const { addToast } = useToast();
 
   const technicianBookings = bookings.filter(booking => 
@@ -29,23 +33,15 @@ const TechnicianDashboard = () => {
 
   const availableSkills = ['electrician', 'plumber', 'carpenter', 'painter', 'housemaid', 'appliance'];
 
-  const handleAcceptJob = (bookingId: string) => {
+  const handleAcceptJob = async (bookingId: string) => {
     try {
-      updateBooking(bookingId, {
-        technicianId: user!.id,
-        status: 'confirmed'
-      });
-      addToast({
-        type: 'success',
-        title: 'Job Accepted',
-        message: 'You have successfully accepted this job'
-      });
+      await api.acceptBooking(bookingId);
+      updateBooking(bookingId, { technicianId: user!.id, status: 'confirmed' });
+      addToast({ type: 'success', title: 'Job Accepted', message: 'You have successfully accepted this job' });
+      // Navigate to Active Jobs section
+      setActiveTab('active');
     } catch (error) {
-      addToast({
-        type: 'error',
-        title: 'Error',
-        message: 'Failed to accept job. Please try again.'
-      });
+      addToast({ type: 'error', title: 'Error', message: 'Failed to accept job. Please try again.' });
     }
   };
 
@@ -58,6 +54,11 @@ const TechnicianDashboard = () => {
         title: 'Status Updated',
         message: statusMessage
       });
+      
+      // Navigate to Completed Jobs section when job is completed
+      if (status === 'completed') {
+        setActiveTab('completed');
+      }
     } catch (error) {
       addToast({
         type: 'error',
@@ -69,25 +70,42 @@ const TechnicianDashboard = () => {
 
   const ensureDraft = (bookingId: string) => {
     if (!invoiceDraft[bookingId]) {
+      const booking = bookings.find(b => b.id === bookingId);
+      const existingInvoice = booking?.invoice;
+      
       setInvoiceDraft(prev => ({
         ...prev,
-        [bookingId]: { items: [{ description: 'Service Charge', quantity: 1, unitPrice: 0 }], platformFeePct: 5, taxPct: 18 }
+        [bookingId]: { 
+          items: existingInvoice?.items || [{ description: 'Service Charge', quantity: 1, unitPrice: 0 }], 
+          platformFee: existingInvoice?.platformFee || 49, 
+          taxPct: 0 
+        }
       }));
     }
   };
 
-  const computeTotals = (draft: { items: { description: string; quantity: number; unitPrice: number }[]; platformFeePct: number; taxPct: number }) => {
+  const computeTotals = (draft: { items: { description: string; quantity: number; unitPrice: number }[]; platformFee: number; taxPct: number }) => {
     const subtotal = draft.items.reduce((s, it) => s + it.quantity * it.unitPrice, 0);
-    const platformFee = Math.round((subtotal * draft.platformFeePct) / 100);
-    const tax = Math.round((subtotal * draft.taxPct) / 100);
+    const platformFee = draft.platformFee || 49;
+    const tax = 0; // GST removed
     const total = subtotal + platformFee + tax;
     return { subtotal, platformFee, tax, total };
   };
 
-  const saveInvoice = (bookingId: string) => {
-    const draft = invoiceDraft[bookingId] || { items: [{ description: 'Service Charge', quantity: 1, unitPrice: 0 }], platformFeePct: 5, taxPct: 18 };
+  const getDisplayTotal = (booking: any) => {
+    const draft = invoiceDraft[booking.id];
+    if (draft && draft.items && draft.items.length > 0) {
+      const totals = computeTotals(draft);
+      return totals.total;
+    }
+    if (booking.invoice?.total) return booking.invoice.total;
+    return (booking.price || 0); // Original service price without platform fee
+  };
+
+  const saveInvoice = async (bookingId: string) => {
+    const draft = invoiceDraft[bookingId] || { items: [{ description: 'Service Charge', quantity: 1, unitPrice: 0 }], platformFee: 49, taxPct: 0 };
     const totals = computeTotals(draft);
-    createOrUpdateInvoice(bookingId, {
+    await createOrUpdateInvoice(bookingId, {
       items: draft.items,
       subtotal: totals.subtotal,
       platformFee: totals.platformFee,
@@ -95,6 +113,17 @@ const TechnicianDashboard = () => {
       total: totals.total,
       currency: 'INR'
     });
+    
+    // Exit edit mode after successful save
+    setInvoiceDraft(prev => ({
+      ...prev,
+      [bookingId]: { 
+        ...prev[bookingId],
+        editing: false
+      }
+    }));
+    
+    addToast({ type: 'success', title: 'Invoice Updated', message: 'Invoice has been updated successfully' });
   };
 
   const handleEditProfile = () => {
@@ -219,6 +248,8 @@ const TechnicianDashboard = () => {
                   { id: 'jobs', label: 'Available Jobs', icon: Calendar },
                   { id: 'active', label: 'Active Jobs', icon: Clock },
                   { id: 'completed', label: 'Completed', icon: CheckCircle },
+                  { id: 'availability', label: 'Availability', icon: Calendar },
+                  { id: 'documents', label: 'Documents', icon: Settings },
                   { id: 'profile', label: 'Profile', icon: Settings }
                 ].map((item) => (
                   <li key={item.id}>
@@ -338,31 +369,29 @@ const TechnicianDashboard = () => {
                           </div>
                           <div className="text-right space-y-2">
                             <div className="text-xl font-bold text-green-600">
-                              ₹{booking.price}
+                              ₹{getDisplayTotal(booking).toLocaleString()}
                             </div>
-                            {booking.status === 'confirmed' && (
-                              <>
-                                <button
-                                  onClick={() => {
-                                    updateBooking(booking.id, { enRoute: true });
-                                    addToast({ type: 'info', title: 'On the way', message: 'Technician is on the way to customer location' });
-                                  }}
-                                  className="block bg-gray-800 text-white px-4 py-2 rounded-lg hover:bg-gray-900 transition-colors text-sm mb-2"
-                                >
-                                  Way To Destination
-                                </button>
-                                {booking.enRoute && (
-                                  <button
-                                    onClick={() => {
-                                      updateBooking(booking.id, { reached: true, status: 'in-progress' });
-                                      addToast({ type: 'success', title: 'Destination Reached', message: 'Technician has reached the customer location' });
-                                    }}
-                                    className="block bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm"
-                                  >
-                                    Destination Reached
-                                  </button>
-                                )}
-                              </>
+                            {booking.status === 'confirmed' && !booking.enRoute && (
+                              <button
+                                onClick={() => {
+                                  updateBooking(booking.id, { enRoute: true });
+                                  addToast({ type: 'info', title: 'On the way', message: 'Technician is on the way to customer location' });
+                                }}
+                                className="block bg-gray-800 text-white px-4 py-2 rounded-lg hover:bg-gray-900 transition-colors text-sm mb-2"
+                              >
+                                Way To Destination
+                              </button>
+                            )}
+                            {booking.enRoute && !booking.reached && (
+                              <button
+                                onClick={() => {
+                                  updateBooking(booking.id, { reached: true, status: 'in-progress' });
+                                  addToast({ type: 'success', title: 'Destination Reached', message: 'Technician has reached the customer location' });
+                                }}
+                                className="block bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors text-sm"
+                              >
+                                Destination Reached
+                              </button>
                             )}
                             {booking.status === 'in-progress' && (
                               <button
@@ -372,52 +401,6 @@ const TechnicianDashboard = () => {
                                 Complete Job
                               </button>
                             )}
-                            {/* Invoice Actions */}
-                            <div className="pt-2 border-t">
-                              <button
-                                onClick={() => { ensureDraft(booking.id); saveInvoice(booking.id); }}
-                                className="inline-flex items-center bg-gray-800 text-white px-3 py-2 rounded-lg hover:bg-gray-900 text-sm"
-                              >
-                                <Receipt className="h-4 w-4 mr-2" />
-                                {booking.invoice ? 'Update Invoice' : 'Generate Invoice'}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Quick Invoice Editor */}
-                        <div className="bg-gray-50 rounded p-3">
-                          <div className="flex items-center justify-between mb-2">
-                            <div className="font-medium text-gray-800 flex items-center"><IndianRupee className="h-4 w-4 mr-1" /> Invoice Items</div>
-                            <button
-                              onClick={() => {
-                                ensureDraft(booking.id);
-                                setInvoiceDraft(prev => ({
-                                  ...prev,
-                                  [booking.id]: { ...(prev[booking.id] || { items: [], platformFeePct: 5, taxPct: 18 }), items: [ ...(prev[booking.id]?.items || []), { description: 'Part', quantity: 1, unitPrice: 0 } ] }
-                                }));
-                              }}
-                              className="text-sm flex items-center text-blue-600 hover:text-blue-700"
-                            >
-                              <Plus className="h-4 w-4 mr-1" /> Add Item
-                            </button>
-                          </div>
-                          {(invoiceDraft[booking.id]?.items || []).map((it, idx) => (
-                            <div key={idx} className="grid grid-cols-12 gap-2 items-center mb-2">
-                              <input className="col-span-6 px-2 py-1 border rounded" value={it.description} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFeePct: 5, taxPct: 18 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, description: e.target.value } : x) }}))} />
-                              <input type="number" className="col-span-2 px-2 py-1 border rounded" value={it.quantity} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFeePct: 5, taxPct: 18 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, quantity: Number(e.target.value) } : x) }}))} />
-                              <input type="number" className="col-span-3 px-2 py-1 border rounded" value={it.unitPrice} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFeePct: 5, taxPct: 18 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, unitPrice: Number(e.target.value) } : x) }}))} />
-                              <div className="col-span-1 text-right text-sm text-gray-600">₹{(it.quantity * it.unitPrice).toLocaleString()}</div>
-                            </div>
-                          ))}
-                          <div className="grid grid-cols-12 gap-2 mt-2 text-sm">
-                            <div className="col-span-8 text-right text-gray-700">Platform Fee (%)</div>
-                            <input type="number" className="col-span-4 px-2 py-1 border rounded" value={invoiceDraft[booking.id]?.platformFeePct ?? 5} onChange={e => setInvoiceDraft(prev => ({ ...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFeePct: 5, taxPct: 18 }), platformFeePct: Number(e.target.value) } }))} />
-                            <div className="col-span-8 text-right text-gray-700">Tax (%)</div>
-                            <input type="number" className="col-span-4 px-2 py-1 border rounded" value={invoiceDraft[booking.id]?.taxPct ?? 18} onChange={e => setInvoiceDraft(prev => ({ ...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFeePct: 5, taxPct: 18 }), taxPct: Number(e.target.value) } }))} />
-                          </div>
-                          <div className="flex justify-end mt-3">
-                            <button onClick={() => saveInvoice(booking.id)} className="bg-gray-800 text-white px-4 py-2 rounded-lg text-sm">Save Invoice</button>
                           </div>
                         </div>
                       </div>
@@ -448,19 +431,200 @@ const TechnicianDashboard = () => {
                           </div>
                           <div className="text-right">
                             <div className="text-xl font-bold text-green-600">
-                              ₹{booking.price}
+                              ₹{getDisplayTotal(booking).toLocaleString()}
                             </div>
                             <span className="text-xs text-green-600 bg-green-100 px-2 py-1 rounded-full">
                               Completed
                             </span>
                           </div>
                         </div>
+
+                        {/* Invoice area after completion */}
+                        {booking.invoice?.paid || paidJustSetByBookingId[booking.id] ? (
+                          <div className="bg-green-50 border border-green-200 rounded p-3 mt-3 text-green-800 text-sm">
+                            Invoice Paid • {booking.invoice?.paidAt ? new Date(booking.invoice.paidAt).toLocaleString() : ''}
+                          </div>
+                        ) : (
+                          <div className="bg-gray-50 rounded p-3 mt-3">
+                            {/* Show invoice items if invoice exists, otherwise show draft */}
+                            {booking.invoice ? (
+                              <div className="space-y-2">
+                                <div className="flex justify-between items-center mb-2">
+                                  <div className="font-medium text-gray-800">Invoice Details</div>
+                                  <button
+                                    onClick={() => {
+                                      ensureDraft(booking.id);
+                                      // Toggle between view and edit mode
+                                      setInvoiceDraft(prev => ({
+                                        ...prev,
+                                        [booking.id]: { 
+                                          ...prev[booking.id],
+                                          editing: !prev[booking.id]?.editing
+                                        }
+                                      }));
+                                    }}
+                                    className="text-blue-600 hover:text-blue-700 text-sm flex items-center"
+                                  >
+                                    <Edit className="h-4 w-4 mr-1" />
+                                    {invoiceDraft[booking.id]?.editing ? 'View' : 'Edit'}
+                                  </button>
+                                </div>
+                                
+                                {invoiceDraft[booking.id]?.editing ? (
+                                  // Edit mode - show editable fields
+                                  <>
+                                    <div className="flex items-center justify-between mb-2">
+                                      <div className="text-sm text-gray-600">Items</div>
+                                      <button
+                                        onClick={() => {
+                                          const currentItems = invoiceDraft[booking.id]?.items || [];
+                                          if (currentItems.length < 5) {
+                                            setInvoiceDraft(prev => ({
+                                              ...prev,
+                                              [booking.id]: { 
+                                                ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), 
+                                                items: [...currentItems, { description: 'Service Charge', quantity: 1, unitPrice: 0 }] 
+                                              }
+                                            }));
+                                          }
+                                        }}
+                                        disabled={(invoiceDraft[booking.id]?.items || []).length >= 5}
+                                        className={`text-sm flex items-center ${(invoiceDraft[booking.id]?.items || []).length >= 5 ? 'text-gray-400 cursor-not-allowed' : 'text-blue-600 hover:text-blue-700'}`}
+                                      >
+                                        <Plus className="h-4 w-4 mr-1" /> Add Item
+                                      </button>
+                                    </div>
+                                    {(invoiceDraft[booking.id]?.items || []).map((it, idx) => (
+                                      <div key={idx} className="grid grid-cols-12 gap-2 items-center mb-2">
+                                        <input className="col-span-6 px-2 py-1 border rounded" value={it.description} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, description: e.target.value } : x) }}))} />
+                                        <input type="number" className="col-span-2 px-2 py-1 border rounded" value={it.quantity} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, quantity: Number(e.target.value) } : x) }}))} />
+                                        <input type="number" className="col-span-3 px-2 py-1 border rounded" value={it.unitPrice} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, unitPrice: Number(e.target.value) } : x) }}))} />
+                                        <div className="col-span-1 text-right text-sm text-gray-600">₹{(it.quantity * it.unitPrice).toLocaleString()}</div>
+                                      </div>
+                                    ))}
+                                    <div className="grid grid-cols-12 gap-2 mt-2 text-sm">
+                                      <div className="col-span-8 text-right text-gray-700">Platform Fee</div>
+                                      <input type="number" className="col-span-4 px-2 py-1 border rounded" value={invoiceDraft[booking.id]?.platformFee ?? 49} onChange={e => setInvoiceDraft(prev => ({ ...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), platformFee: Number(e.target.value) } }))} />
+                                    </div>
+                                    <div className="flex justify-end mt-3">
+                                      <button onClick={() => saveInvoice(booking.id)} className="bg-gray-800 text-white px-4 py-2 rounded-lg text-sm inline-flex items-center">
+                                        <Receipt className="h-4 w-4 mr-2"/>Update Invoice
+                                      </button>
+                                    </div>
+                                  </>
+                                ) : (
+                                  // View mode - show read-only invoice details
+                                  <>
+                                {booking.invoice.items.map((item, idx) => (
+                                  <div key={idx} className="flex justify-between text-sm">
+                                    <span>{item.description} (Qty: {item.quantity})</span>
+                                    <span>₹{(item.quantity * item.unitPrice).toLocaleString()}</span>
+                                  </div>
+                                ))}
+                                <div className="flex justify-between text-sm border-t pt-2">
+                                  <span>Platform Fee:</span>
+                                  <span>₹{booking.invoice.platformFee}</span>
+                                </div>
+                                <div className="flex justify-between text-sm font-semibold">
+                                  <span>Total:</span>
+                                  <span>₹{booking.invoice.total}</span>
+                                </div>
+                                <div className="text-center text-sm text-gray-600 mt-2">
+                                  Waiting for customer payment...
+                                </div>
+                                  </>
+                                )}
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex items-center justify-between mb-2">
+                                  <div className="font-medium text-gray-800 flex items-center"><IndianRupee className="h-4 w-4 mr-1" /> Invoice Items</div>
+                              <button
+                                onClick={() => {
+                                  ensureDraft(booking.id);
+                                  const currentItems = invoiceDraft[booking.id]?.items || [];
+                                  if (currentItems.length < 5) {
+                                    setInvoiceDraft(prev => ({
+                                      ...prev,
+                                      [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), items: [...currentItems, { description: 'Service Charge', quantity: 1, unitPrice: 0 }] }
+                                    }));
+                                  }
+                                }}
+                                disabled={(invoiceDraft[booking.id]?.items || []).length >= 5}
+                                className={`text-sm flex items-center ${(invoiceDraft[booking.id]?.items || []).length >= 5 ? 'text-gray-400 cursor-not-allowed' : 'text-blue-600 hover:text-blue-700'}`}
+                              >
+                                <Plus className="h-4 w-4 mr-1" /> Add Item
+                              </button>
+                            </div>
+                            {(invoiceDraft[booking.id]?.items || []).map((it, idx) => (
+                              <div key={idx} className="grid grid-cols-12 gap-2 items-center mb-2">
+                                <input className="col-span-6 px-2 py-1 border rounded" value={it.description} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, description: e.target.value } : x) }}))} />
+                                <input type="number" className="col-span-2 px-2 py-1 border rounded" value={it.quantity} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, quantity: Number(e.target.value) } : x) }}))} />
+                                <input type="number" className="col-span-3 px-2 py-1 border rounded" value={it.unitPrice} onChange={e => setInvoiceDraft(prev => ({...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), items: prev[booking.id].items.map((x,i)=> i===idx ? { ...x, unitPrice: Number(e.target.value) } : x) }}))} />
+                                <div className="col-span-1 text-right text-sm text-gray-600">₹{(it.quantity * it.unitPrice).toLocaleString()}</div>
+                              </div>
+                            ))}
+                            <div className="grid grid-cols-12 gap-2 mt-2 text-sm">
+                              <div className="col-span-8 text-right text-gray-700">Platform Fee</div>
+                              <input type="number" className="col-span-4 px-2 py-1 border rounded" value={invoiceDraft[booking.id]?.platformFee ?? 49} onChange={e => setInvoiceDraft(prev => ({ ...prev, [booking.id]: { ...(prev[booking.id] || { items: [], platformFee: 49, taxPct: 0 }), platformFee: Number(e.target.value) } }))} />
+                            </div>
+                            <div className="flex justify-end mt-3 space-x-2">
+                              {/* Show Save/Update Invoice button */}
+                                <button onClick={() => saveInvoice(booking.id)} className="bg-gray-800 text-white px-4 py-2 rounded-lg text-sm inline-flex items-center">
+                                <Receipt className="h-4 w-4 mr-2"/>{booking.invoice ? 'Update Invoice' : 'Save Invoice'}
+                                </button>
+                              
+                              {/* Show Payment Successful button only if invoice exists and is paid */}
+                              {booking.invoice && (booking.invoice.paid || paidJustSetByBookingId[booking.id]) && (
+                                <button
+                                  onClick={async () => {
+                                    const draft = invoiceDraft[booking.id] || { items: [{ description: 'Service Charge', quantity: 1, unitPrice: 0 }], platformFee: 49, taxPct: 0 };
+                                    const totals = computeTotals(draft);
+                                    await createOrUpdateInvoice(booking.id, {
+                                      items: draft.items,
+                                      subtotal: totals.subtotal,
+                                      platformFee: totals.platformFee,
+                                      tax: totals.tax,
+                                      total: totals.total,
+                                      currency: 'INR'
+                                    });
+                                    await markInvoicePaid(booking.id, 'cash');
+                                    setPaidJustSetByBookingId(prev => ({ ...prev, [booking.id]: true }));
+                                  }}
+                                  className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm"
+                                >
+                                  Payment Successful
+                                </button>
+                              )}
+                            </div>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </div>
                     ))}
                     {completedJobs.length === 0 && (
                       <p className="text-gray-500 text-center py-8">No completed jobs yet</p>
                     )}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'availability' && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-lg shadow-sm p-6">
+                  <h2 className="text-2xl font-bold text-gray-900 mb-6">Manage Availability</h2>
+                  <AvailabilityManager />
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'documents' && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-lg shadow-sm p-6">
+                  <h2 className="text-2xl font-bold text-gray-900 mb-6">Document Verification</h2>
+                  <DocumentUpload />
                 </div>
               </div>
             )}

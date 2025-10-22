@@ -1,5 +1,6 @@
 import express from 'express';
 import Service from '../models/Service';
+import Payment from '../models/Payment';
 
 const router = express.Router();
 
@@ -64,3 +65,4 @@ router.put('/:id', async (req, res) => {
 });
 
 export default router;
+ 

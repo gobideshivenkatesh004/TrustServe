@@ -64,17 +64,22 @@ A modern, full-stack home services booking platform built with React, TypeScript
 
 ## 🔐 Demo Credentials
 
-### Customer Account
-- **Email**: customer@test.com
-- **Password**: 123456
+Demo credentials are not hardcoded in the codebase. To create local demo users for testing, set environment variables and run the seed script:
 
-### Technician Account
-- **Email**: tech@test.com
-- **Password**: 123456
+```
+CREATE_DEMO_DATA=true
+# Optional overrides
+ADMIN_EMAIL=admin@local.test
+ADMIN_PASSWORD=your_admin_password
+CUSTOMER_EMAIL=customer@local.test
+CUSTOMER_PASSWORD=your_customer_password
+```
 
-### Admin Account
-- **Email**: gobideshivenkatesh004@gmail.com
-- **Password**: IBM@2025
+Then run:
+
+```
+npm run seed
+```
 
 ## 📁 Project Structure
 

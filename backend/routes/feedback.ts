@@ -113,4 +113,39 @@ async function updateTechnicianRating(technicianId: string) {
   }
 }
 
+// Update feedback
+router.put('/:feedbackId', authenticateToken, async (req, res) => {
+  try {
+    const { feedbackId } = req.params;
+    const { rating, review, images, videos } = req.body;
+
+    const feedback = await Feedback.findById(feedbackId);
+    if (!feedback) {
+      return res.status(404).json({ message: 'Feedback not found' });
+    }
+
+    // Check if the user is the owner of the feedback
+    if (feedback.customerId.toString() !== req.userId) {
+      return res.status(403).json({ message: 'Not authorized to update this feedback' });
+    }
+
+    // Update feedback
+    feedback.rating = rating;
+    feedback.review = review;
+    feedback.images = images || [];
+    feedback.videos = videos || [];
+    feedback.updatedAt = new Date();
+
+    await feedback.save();
+
+    // Update technician rating
+    await updateTechnicianRating(feedback.technicianId);
+
+    res.json({ message: 'Feedback updated successfully', feedback });
+  } catch (error) {
+    console.error('Update feedback error:', error);
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 export default router;

@@ -115,12 +115,16 @@ class ApiService {
   }
 
   async verifyTechnician(userId: string, verified: boolean) {
+    console.log('API: Verifying technician', userId, verified);
     const response = await fetch(`${API_BASE_URL}/users/${userId}/verify`, {
       method: 'PUT',
       headers: this.getAuthHeaders(),
       body: JSON.stringify({ verified })
     });
-    return response.json();
+    console.log('API: Verification response status', response.status);
+    const result = await response.json();
+    console.log('API: Verification response data', result);
+    return result;
   }
 
   // Feedback endpoints
@@ -130,6 +134,10 @@ class ApiService {
       headers: this.getAuthHeaders(),
       body: JSON.stringify(feedbackData)
     });
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(`Feedback creation failed: ${errorData.message || response.statusText}`);
+    }
     return response.json();
   }
 
@@ -147,9 +155,103 @@ class ApiService {
     return response.json();
   }
 
+  async updateFeedback(feedbackId: string, feedbackData: any) {
+    const response = await fetch(`${API_BASE_URL}/feedback/${feedbackId}`, {
+      method: 'PUT',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(feedbackData)
+    });
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(`Feedback update failed: ${errorData.message || response.statusText}`);
+    }
+    return response.json();
+  }
+
   // Service endpoints
   async getServices() {
     const response = await fetch(`${API_BASE_URL}/services`);
+    return response.json();
+  }
+
+  // Payments (analytics rely on paid records)
+  async createRazorpayOrder(amountPaise: number, receipt?: string, notes?: any, bookingId?: string) {
+    const response = await fetch(`${API_BASE_URL}/payments/create-order`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ amount: amountPaise, currency: 'INR', receipt, notes, bookingId })
+    });
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(`Create Razorpay order failed: ${errorData.error || response.statusText}`);
+    }
+    return response.json();
+  }
+
+  async verifyRazorpaySignature(response: any) {
+    const res = await fetch(`${API_BASE_URL}/payments/verify`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify({ response })
+    });
+    if (!res.ok) {
+      const errorData = await res.json();
+      throw new Error(`Razorpay verify failed: ${errorData.error || res.statusText}`);
+    }
+    return res.json();
+  }
+  async createPayment(paymentData: any) {
+    const response = await fetch(`${API_BASE_URL}/payments/record`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(paymentData)
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(`Payment creation failed: ${errorData.message || response.statusText}`);
+    }
+    
+    return response.json();
+  }
+
+  async getPaymentForBooking(bookingId: string) {
+    const response = await fetch(`${API_BASE_URL}/payments/booking/${bookingId}`, {
+      headers: this.getAuthHeaders()
+    });
+    return response.json();
+  }
+
+  // Invoice endpoints
+  async saveInvoice(invoiceData: any) {
+    const response = await fetch(`${API_BASE_URL}/invoices`, {
+      method: 'POST',
+      headers: this.getAuthHeaders(),
+      body: JSON.stringify(invoiceData)
+    });
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(`Invoice save failed: ${errorData.message || response.statusText}`);
+    }
+    
+    return response.json();
+  }
+
+  async getInvoiceForBooking(bookingId: string) {
+    const response = await fetch(`${API_BASE_URL}/invoices/booking/${bookingId}`, {
+      headers: this.getAuthHeaders()
+    });
+    
+    if (response.status === 404) {
+      return null; // No invoice found
+    }
+    
+    if (!response.ok) {
+      const errorData = await response.json();
+      throw new Error(`Invoice fetch failed: ${errorData.message || response.statusText}`);
+    }
+    
     return response.json();
   }
 

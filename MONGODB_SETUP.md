@@ -172,11 +172,18 @@ The seed script creates:
 
 ## Demo Credentials
 
-After seeding the database:
+Demo users are optional and not hardcoded. To create demo users locally, set:
 
-- **Customer**: customer@test.com / 123456
-- **Technician**: tech@test.com / 123456
-- **Admin**: gobideshivenkatesh004@gmail.com / IBM@2025
+```
+CREATE_DEMO_DATA=true
+# Optional overrides
+ADMIN_EMAIL=admin@local.test
+ADMIN_PASSWORD=your_admin_password
+CUSTOMER_EMAIL=customer@local.test
+CUSTOMER_PASSWORD=your_customer_password
+```
+
+Then run `npm run seed`.
 
 ## Support
 

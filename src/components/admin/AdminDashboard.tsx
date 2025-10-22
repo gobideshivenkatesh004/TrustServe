@@ -1,19 +1,60 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Shield, Users, Wrench, Calendar, BarChart3, Settings, LogOut, CheckCircle, XCircle, Star } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
+import EnhancedAnalytics from './EnhancedAnalytics';
 import { useToast } from '../../contexts/ToastContext';
 import Logo from '../ui/Logo';
 
 const AdminDashboard = () => {
   const [activeTab, setActiveTab] = useState('overview');
-  const { user, logout } = useAuth();
-  const { bookings, feedback, getTechnicians, updateTechnicianVerification } = useData();
+  const [allUsers, setAllUsers] = useState<any[]>([]);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const { user, logout, isLoading } = useAuth();
+  const { bookings, feedback, getTechnicians, getAllUsers, updateTechnicianVerification } = useData();
   const { addToast } = useToast();
+  const [dismissedTechnicianIds, setDismissedTechnicianIds] = useState<string[]>([]);
+
+  // Safety check to prevent rendering before auth is ready
+  if (isLoading || !user) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-red-600 mx-auto mb-4"></div>
+          <p className="text-gray-600">Loading Admin Dashboard...</p>
+        </div>
+      </div>
+    );
+  }
 
   const technicians = getTechnicians();
-  const customers = JSON.parse(localStorage.getItem('trustserve_users') || '[]')
-    .filter((u: any) => u.role === 'customer');
+  const customers = allUsers.filter((u: any) => u.role === 'customer');
+  const allTechnicians = allUsers.filter((u: any) => u.role === 'technician');
+  
+  // Debug logging
+  console.log('AdminDashboard - allUsers:', allUsers.length);
+  console.log('AdminDashboard - allTechnicians:', allTechnicians.length);
+  console.log('AdminDashboard - pending verifications:', allTechnicians.filter((t: any) => !t.verified).length);
+
+  useEffect(() => {
+    const loadUsers = async () => {
+      try {
+        // Clear any cached data to ensure fresh data from API
+        localStorage.removeItem('trustserve_users');
+        localStorage.removeItem('trustserve_bookings');
+        localStorage.removeItem('trustserve_feedback');
+        sessionStorage.removeItem('trustserve_cached_verified_technicians');
+        sessionStorage.removeItem('trustserve_cached_technicians');
+        
+        const users = await getAllUsers();
+        console.log('Admin Dashboard - Loaded users:', users);
+        setAllUsers(users);
+      } catch (error) {
+        console.error('Failed to load users:', error);
+      }
+    };
+    loadUsers();
+  }, [getAllUsers, refreshKey]);
 
   const stats = {
     totalBookings: bookings.length,
@@ -22,23 +63,54 @@ const AdminDashboard = () => {
     totalCustomers: customers.length,
     totalTechnicians: technicians.length,
     verifiedTechnicians: technicians.filter(t => t.verified).length,
-    pendingVerifications: technicians.filter(t => !t.verified).length
+    pendingVerifications: technicians.filter(t => !t.verified).length,
+    totalRevenue: bookings.reduce((sum, booking) => {
+      const invoiceTotal = booking.invoice?.total || booking.price || 0;
+      // Add ₹49 booking fee for each confirmed booking (paid upfront via Razorpay)
+      const bookingFee = booking.status === 'confirmed' || booking.status === 'in-progress' || booking.status === 'completed' ? 49 : 0;
+      return sum + invoiceTotal + bookingFee;
+    }, 0),
+    todayRevenue: bookings
+      .filter(b => new Date(b.date).toDateString() === new Date().toDateString())
+      .reduce((sum, booking) => {
+        const invoiceTotal = booking.invoice?.total || booking.price || 0;
+        // Add ₹49 booking fee for each confirmed booking (paid upfront via Razorpay)
+        const bookingFee = booking.status === 'confirmed' || booking.status === 'in-progress' || booking.status === 'completed' ? 49 : 0;
+        return sum + invoiceTotal + bookingFee;
+      }, 0)
   };
 
-  const handleVerifyTechnician = (id: string, verified: boolean) => {
+  const handleVerifyTechnician = async (id: string, verified: boolean) => {
+    console.log('Verifying technician:', id, 'verified:', verified);
     try {
-      updateTechnicianVerification(id, verified);
+      await updateTechnicianVerification(id, verified);
+      console.log('Technician verification successful');
       const action = verified ? 'verified' : 'rejected';
       addToast({
         type: verified ? 'success' : 'warning',
         title: 'Technician Updated',
         message: `Technician has been ${action} successfully`
       });
-      // Update local state by refetching
-      setTimeout(() => {
-        window.location.reload();
-      }, 1000);
+
+      // Optimistically update local users state
+      setAllUsers((prev) => {
+        const updated = prev.map((u: any) => (u._id === id ? { ...u, verified } : u));
+        console.log('AdminDashboard - Updated allUsers:', updated.length);
+        console.log('AdminDashboard - Updated technician:', updated.find(u => u._id === id));
+        return updated;
+      });
+
+      // Clear cached technician data to force refresh
+      sessionStorage.removeItem('trustserve_cached_technicians');
+      sessionStorage.removeItem('trustserve_cached_verified_technicians');
+
+      // Hide the row instantly in the verifications list
+      setDismissedTechnicianIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+
+      // Force re-render by updating refresh key
+      setRefreshKey(prev => prev + 1);
     } catch (error) {
+      console.error('Technician verification failed:', error);
       addToast({
         type: 'error',
         title: 'Error',
@@ -93,6 +165,7 @@ const AdminDashboard = () => {
               <ul className="space-y-2">
                 {[
                   { id: 'overview', label: 'Overview', icon: BarChart3 },
+                  { id: 'analytics', label: 'Analytics', icon: BarChart3 },
                   { id: 'bookings', label: 'All Bookings', icon: Calendar },
                   { id: 'customers', label: 'Customers', icon: Users },
                   { id: 'technicians', label: 'Technicians', icon: Wrench },
@@ -122,7 +195,7 @@ const AdminDashboard = () => {
             {activeTab === 'overview' && (
               <div className="space-y-6">
                 {/* Stats Cards */}
-                <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6">
+                <div className="grid md:grid-cols-2 lg:grid-cols-6 gap-6">
                   <div className="bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition-shadow">
                     <div className="flex items-center justify-between">
                       <div>
@@ -162,6 +235,26 @@ const AdminDashboard = () => {
                       <Wrench className="h-8 w-8 text-purple-600" />
                     </div>
                   </div>
+
+                  <div className="bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition-shadow">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-gray-600">Total Revenue</p>
+                        <p className="text-2xl font-bold text-green-600">₹{stats.totalRevenue.toLocaleString()}</p>
+                      </div>
+                      <Shield className="h-8 w-8 text-green-600" />
+                    </div>
+                  </div>
+
+                  <div className="bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition-shadow">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm text-gray-600">Today's Revenue</p>
+                        <p className="text-2xl font-bold text-blue-600">₹{stats.todayRevenue.toLocaleString()}</p>
+                      </div>
+                      <Calendar className="h-8 w-8 text-blue-600" />
+                    </div>
+                  </div>
                 </div>
 
                 {/* Recent Bookings */}
@@ -182,11 +275,20 @@ const AdminDashboard = () => {
                           <span className={`px-2 py-1 text-xs rounded-full ${getStatusColor(booking.status)}`}>
                             {booking.status}
                           </span>
-                          <p className="text-sm font-semibold text-gray-900 mt-1">₹{booking.price}</p>
+                          <p className="text-sm font-semibold text-gray-900 mt-1">₹{booking.invoice?.total || booking.price}</p>
                         </div>
                       </div>
                     ))}
                   </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'analytics' && (
+              <div className="space-y-6">
+                <div className="bg-white rounded-lg shadow-sm p-6">
+                  <h2 className="text-2xl font-bold text-gray-900 mb-6">Analytics Dashboard</h2>
+                  <EnhancedAnalytics />
                 </div>
               </div>
             )}
@@ -213,7 +315,7 @@ const AdminDashboard = () => {
                           </div>
                         </div>
                         <div className="text-right">
-                          <div className="text-lg font-bold text-blue-600">₹{booking.price}</div>
+                          <div className="text-lg font-bold text-blue-600">₹{booking.invoice?.total || booking.price}</div>
                           <div className="text-xs text-gray-500">ID: {booking.id}</div>
                         </div>
                       </div>
@@ -308,43 +410,45 @@ const AdminDashboard = () => {
               <div className="bg-white rounded-lg shadow-sm p-6">
                 <h2 className="text-2xl font-bold text-gray-900 mb-6">Technician Verifications</h2>
                 <div className="space-y-4">
-                  {technicians.filter((t: any) => !t.verified).map((technician: any) => (
-                    <div key={technician.id} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
-                      <div className="flex justify-between items-start">
-                        <div className="flex-1">
-                          <h3 className="font-semibold text-gray-900 mb-1">{technician.name}</h3>
-                          <p className="text-gray-600 text-sm mb-2">{technician.email}</p>
-                          <div className="flex flex-wrap gap-2">
-                            {technician.skills?.map((skill: string) => (
-                              <span
-                                key={skill}
-                                className="bg-blue-100 text-blue-800 px-2 py-1 text-xs rounded capitalize"
-                              >
-                                {skill}
-                              </span>
-                            ))}
+                  {allTechnicians
+                    .filter((t: any) => !t.verified && !dismissedTechnicianIds.includes(t._id))
+                    .map((technician: any) => (
+                      <div key={technician._id} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
+                        <div className="flex justify-between items-start">
+                          <div className="flex-1">
+                            <h3 className="font-semibold text-gray-900 mb-1">{technician.name}</h3>
+                            <p className="text-gray-600 text-sm mb-2">{technician.email}</p>
+                            <div className="flex flex-wrap gap-2">
+                              {technician.skills?.map((skill: string) => (
+                                <span
+                                  key={skill}
+                                  className="bg-blue-100 text-blue-800 px-2 py-1 text-xs rounded capitalize"
+                                >
+                                  {skill}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                          <div className="flex space-x-2">
+                            <button
+                              onClick={() => handleVerifyTechnician(technician._id, true)}
+                              className="bg-green-600 text-white px-3 py-2 rounded-lg hover:bg-green-700 transition-colors text-sm flex items-center"
+                            >
+                              <CheckCircle className="h-4 w-4 mr-1" />
+                              Verify
+                            </button>
+                            <button
+                              onClick={() => handleVerifyTechnician(technician._id, false)}
+                              className="bg-red-600 text-white px-3 py-2 rounded-lg hover:bg-red-700 transition-colors text-sm flex items-center"
+                            >
+                              <XCircle className="h-4 w-4 mr-1" />
+                              Reject
+                            </button>
                           </div>
                         </div>
-                        <div className="flex space-x-2">
-                          <button
-                            onClick={() => handleVerifyTechnician(technician.id, true)}
-                            className="bg-green-600 text-white px-3 py-2 rounded-lg hover:bg-green-700 transition-colors text-sm flex items-center"
-                          >
-                            <CheckCircle className="h-4 w-4 mr-1" />
-                            Verify
-                          </button>
-                          <button
-                            onClick={() => handleVerifyTechnician(technician.id, false)}
-                            className="bg-red-600 text-white px-3 py-2 rounded-lg hover:bg-red-700 transition-colors text-sm flex items-center"
-                          >
-                            <XCircle className="h-4 w-4 mr-1" />
-                            Reject
-                          </button>
-                        </div>
                       </div>
-                    </div>
-                  ))}
-                  {technicians.filter((t: any) => !t.verified).length === 0 && (
+                    ))}
+                  {allTechnicians.filter((t: any) => !t.verified && !dismissedTechnicianIds.includes(t._id)).length === 0 && (
                     <p className="text-gray-500 text-center py-8">No pending verifications</p>
                   )}
                 </div>
@@ -357,8 +461,6 @@ const AdminDashboard = () => {
                 <div className="space-y-6">
                   {feedback.map((review) => {
                     const booking = bookings.find(b => b.id === review.bookingId);
-                    const customer = customers.find(c => c.id === review.customerId);
-                    const technician = technicians.find(t => t.id === review.technicianId);
                     
                     return (
                       <div key={review.id} className="border rounded-lg p-6 hover:shadow-md transition-shadow">
@@ -379,8 +481,8 @@ const AdminDashboard = () => {
                             </div>
                             
                             <div className="grid md:grid-cols-2 gap-4 text-sm text-gray-600 mb-3">
-                              <div>👤 <strong>Customer:</strong> {customer?.name || 'Unknown'}</div>
-                              <div>🔧 <strong>Technician:</strong> {technician?.name || 'Unknown'}</div>
+                              <div>👤 <strong>Customer:</strong> {review.customerName || 'Unknown'}</div>
+                              <div>🔧 <strong>Technician:</strong> {review.technicianName || 'Unknown'}</div>
                               <div>📅 <strong>Date:</strong> {review.date}</div>
                               <div>🏠 <strong>Service:</strong> {booking?.serviceType?.replace('-', ' ') || 'Unknown'}</div>
                             </div>
