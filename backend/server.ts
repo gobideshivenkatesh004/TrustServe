@@ -26,13 +26,26 @@ const PORT = process.env.PORT || 5000;
 connectDB();
 
 // Middleware
-const allowedOriginsEnv = process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174,http://localhost:5175';
+const allowedOriginsEnv = process.env.CORS_ORIGIN || 'http://localhost:5173,http://localhost:5174,http://localhost:5175,https://trustserve-frontend.onrender.com,https://trustserve.onrender.com';
 const allowedOrigins = allowedOriginsEnv.split(',').map(o => o.trim());
 app.use(cors({
   origin: (origin, callback) => {
+    // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
+    
+    // Check if origin is in allowed list
     if (allowedOrigins.includes(origin)) return callback(null, true);
-    return callback(null, false);
+    
+    // Allow Render preview deployments (dynamic subdomains)
+    if (origin && origin.includes('.onrender.com')) return callback(null, true);
+    
+    // Allow Vercel deployments
+    if (origin && origin.includes('.vercel.app')) return callback(null, true);
+    
+    // Allow Netlify deployments
+    if (origin && origin.includes('.netlify.app')) return callback(null, true);
+    
+    return callback(new Error('Not allowed by CORS'), false);
   },
   credentials: true
 }));

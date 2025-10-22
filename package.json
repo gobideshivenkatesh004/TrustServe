@@ -11,6 +11,7 @@
     "build:client": "vite build",
     "build:server": "tsc -p backend",
     "start": "node dist/backend/server.js",
+    "start:server": "tsx backend/server.ts",
     "preview": "vite preview",
     "lint": "eslint ."
   },
