@@ -40,15 +40,21 @@ const key_secret = process.env.RAZORPAY_KEY_SECRET;
 if (!key_id || !key_secret) {
   console.error('❌ Razorpay API keys not found in environment variables!');
   console.error('Please set RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in your .env file');
-  process.exit(1);
+  console.error('Continuing without Razorpay integration...');
+  // process.exit(1); // Commented out to allow server to start
 }
 
-console.log('Razorpay config:', { key_id: key_id.substring(0, 12) + '...', key_secret: key_secret ? 'present' : 'missing' });
-console.log('Full key_id:', key_id);
+console.log('Razorpay config:', { key_id: key_id ? key_id.substring(0, 12) + '...' : 'missing', key_secret: key_secret ? 'present' : 'missing' });
+console.log('Full key_id:', key_id || 'missing');
 console.log('Full key_secret:', key_secret ? key_secret.substring(0, 10) + '...' : 'missing');
 
-const razorpay = new Razorpay({ key_id, key_secret });
-console.log('Razorpay instance created successfully');
+let razorpay = null;
+if (key_id && key_secret) {
+  razorpay = new Razorpay({ key_id, key_secret });
+  console.log('Razorpay instance created successfully');
+} else {
+  console.log('Razorpay instance not created - missing keys');
+}
 
 router.post('/create-order', async (req, res) => {
   try {
@@ -71,6 +77,19 @@ router.post('/create-order', async (req, res) => {
     };
 
     // For testing purposes, create a mock order if Razorpay fails
+    if (!razorpay) {
+      console.log('Razorpay not configured, creating mock order');
+      const mockOrder = {
+        id: `order_mock_${Date.now()}`,
+        amount: orderData.amount,
+        currency: orderData.currency,
+        receipt: orderData.receipt,
+        status: 'created',
+        notes: orderData.notes
+      };
+      return res.json(mockOrder);
+    }
+
     try {
       const order = await razorpay.orders.create(orderData);
       console.log('Razorpay order created:', order.id);

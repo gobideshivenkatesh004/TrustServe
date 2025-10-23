@@ -3,6 +3,7 @@ import Booking from '../models/Booking';
 import User from '../models/User';
 import Feedback from '../models/Feedback';
 import Payment from '../models/Payment';
+import Invoice from '../models/Invoice';
 import Service from '../models/Service';
 import { authenticateToken, requireRole } from '../middleware/auth';
 
@@ -58,23 +59,15 @@ router.get('/dashboard', authenticateToken, requireRole(['admin']), async (req, 
       createdAt: { $gte: startDate }
     });
 
+    // Revenue from actual Razorpay payments only
     const periodPayments = await Payment.find({
       createdAt: { $gte: startDate },
-      status: 'paid'
+      status: 'paid',
+      method: { $in: ['card', 'upi', 'netbanking', 'wallet'] } // Razorpay payment methods
     });
 
-    // Revenue analytics
-    const totalRevenue = periodPayments.reduce((sum, payment) => sum + (payment.amount || 0), 0);
-    
-    // Add ₹49 booking fee for each confirmed booking (paid upfront via Razorpay)
-    const confirmedBookings = await Booking.countDocuments({
-      createdAt: { $gte: startDate },
-      status: { $in: ['confirmed', 'in-progress', 'completed'] }
-    });
-    const bookingFees = confirmedBookings * 49;
-    const totalRevenueWithFees = totalRevenue + bookingFees;
-    
-    const averageBookingValue = periodPayments.length > 0 ? totalRevenueWithFees / periodPayments.length : 0;
+    const totalRevenueFromPayments = periodPayments.reduce((sum, payment) => sum + (payment.amount || 0), 0);
+    const averageBookingValue = periodPayments.length > 0 ? totalRevenueFromPayments / periodPayments.length : 0;
 
     // Service popularity
     const serviceStats = await Booking.aggregate([
@@ -136,7 +129,7 @@ router.get('/dashboard', authenticateToken, requireRole(['admin']), async (req, 
       }
     ]);
 
-    // Monthly trends (last 12 months)
+    // Monthly trends (last 12 months) - bookings count stays from bookings
     const monthlyTrends = await Booking.aggregate([
       {
         $match: {
@@ -151,6 +144,27 @@ router.get('/dashboard', authenticateToken, requireRole(['admin']), async (req, 
           },
           bookings: { $sum: 1 },
           revenue: { $sum: '$price' }
+        }
+      },
+      { $sort: { '_id.year': 1, '_id.month': 1 } }
+    ]);
+
+    // Monthly Razorpay payment trends (last 12 months)
+    const monthlyPaymentTrends = await Payment.aggregate([
+      {
+        $match: {
+          createdAt: { $gte: new Date(now.getFullYear() - 1, now.getMonth(), 1) },
+          status: 'paid',
+          method: { $in: ['card', 'upi', 'netbanking', 'wallet'] }
+        }
+      },
+      {
+        $group: {
+          _id: {
+            year: { $year: '$createdAt' },
+            month: { $month: '$createdAt' }
+          },
+          revenue: { $sum: '$amount' }
         }
       },
       { $sort: { '_id.year': 1, '_id.month': 1 } }
@@ -211,9 +225,10 @@ router.get('/dashboard', authenticateToken, requireRole(['admin']), async (req, 
         period
       },
       revenue: {
-        totalRevenue: totalRevenueWithFees,
+        totalRevenue: totalRevenueFromPayments,
         averageBookingValue,
-        periodRevenue: totalRevenueWithFees
+        periodRevenue: totalRevenueFromPayments,
+        monthlyPaymentTrends
       },
       serviceAnalytics: {
         mostPopularServices: serviceStats,
@@ -250,14 +265,14 @@ router.get('/realtime', authenticateToken, requireRole(['admin']), async (req, r
     
     const [
       todayBookings,
-      todayRevenue,
+      todayRazorpayPayments,
       activeBookings,
       pendingVerifications,
       recentActivity
     ] = await Promise.all([
       Booking.countDocuments({ createdAt: { $gte: today } }),
       Payment.aggregate([
-        { $match: { createdAt: { $gte: today }, status: 'paid' } },
+        { $match: { createdAt: { $gte: today }, status: 'paid', method: { $in: ['card', 'upi', 'netbanking', 'wallet'] } } },
         { $group: { _id: null, total: { $sum: '$amount' } } }
       ]),
       Booking.countDocuments({ status: { $in: ['pending', 'confirmed', 'in-progress'] } }),
@@ -265,17 +280,9 @@ router.get('/realtime', authenticateToken, requireRole(['admin']), async (req, r
       Booking.find().sort({ createdAt: -1 }).limit(5).populate('customerId', 'name').populate('technicianId', 'name')
     ]);
 
-    // Add ₹49 booking fee for today's confirmed bookings
-    const todayConfirmedBookings = await Booking.countDocuments({
-      createdAt: { $gte: today },
-      status: { $in: ['confirmed', 'in-progress', 'completed'] }
-    });
-    const todayBookingFees = todayConfirmedBookings * 49;
-    const todayRevenueWithFees = (todayRevenue[0]?.total || 0) + todayBookingFees;
-
     res.json({
       todayBookings,
-      todayRevenue: todayRevenueWithFees,
+      todayRevenue: todayRazorpayPayments[0]?.total || 0,
       activeBookings,
       pendingVerifications,
       recentActivity

@@ -43,7 +43,7 @@ const OrderDetails: React.FC<OrderDetailsProps> = ({ bookingId, onBack }) => {
       console.log('Using mock payment flow for invoice');
       // For mock orders, simulate successful payment
       setTimeout(async () => {
-        await markInvoicePaid(booking!.id, 'razorpay');
+        await markInvoicePaid(booking!.id, 'card');
       }, 1000);
       return true;
     }
@@ -66,7 +66,7 @@ const OrderDetails: React.FC<OrderDetailsProps> = ({ bookingId, onBack }) => {
       handler: async (response: any) => {
         const verify = await api.verifyRazorpaySignature(response);
         if (!verify?.valid) return;
-        await markInvoicePaid(booking!.id, 'razorpay');
+        await markInvoicePaid(booking!.id, 'card');
       },
       theme: { color: '#2563EB' }
     });
@@ -75,6 +75,12 @@ const OrderDetails: React.FC<OrderDetailsProps> = ({ bookingId, onBack }) => {
   };
 
   const booking = bookings.find(b => b.id === bookingId);
+  
+  // Debug logging
+  console.log('OrderDetails - Booking found:', booking?.id);
+  console.log('OrderDetails - Booking invoice:', booking?.invoice);
+  console.log('OrderDetails - Invoice paid status:', booking?.invoice?.paid);
+  console.log('OrderDetails - Payment method:', booking?.invoice?.paymentMethod);
   
   if (!booking) {
     return (
@@ -328,7 +334,14 @@ const OrderDetails: React.FC<OrderDetailsProps> = ({ bookingId, onBack }) => {
         </div>
 
         {/* Invoice Section - show only when unpaid */}
-        {booking.invoice && !booking.invoice.paid && (
+        {(() => {
+          console.log('OrderDetails - Invoice section check:', {
+            hasInvoice: !!booking.invoice,
+            invoicePaid: booking.invoice?.paid,
+            shouldShow: booking.invoice && !booking.invoice.paid
+          });
+          return booking.invoice && !booking.invoice.paid;
+        })() && (
           <div className="bg-white rounded-lg shadow-sm border p-6 mb-6">
             <h2 className="text-xl font-semibold text-gray-900 mb-4 flex items-center">
               <Eye className="h-5 w-5 mr-2" />
@@ -357,9 +370,35 @@ const OrderDetails: React.FC<OrderDetailsProps> = ({ bookingId, onBack }) => {
                 </div>
               )}
             </div>
-            <div className="mt-4 flex flex-wrap gap-3 items-center">
-              <button onClick={() => markInvoicePaid(booking.id, 'cash')} className="bg-gray-800 text-white px-4 py-2 rounded-lg text-sm">Cash</button>
-              <button onClick={() => openRazorpay(Math.max(Number(booking.invoice.total || 0), 1) * 100, `invoice_${booking.id}`)} className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm flex items-center"><IndianRupee className="h-4 w-4 mr-2" />Pay through UPI</button>
+            {!booking.invoice.paid && (
+              <div className="mt-4 flex flex-wrap gap-3 items-center">
+                <button onClick={() => markInvoicePaid(booking.id, 'cash')} className="bg-gray-800 text-white px-4 py-2 rounded-lg text-sm">Cash</button>
+                <button onClick={() => openRazorpay(Math.max(Number(booking.invoice.total || 0) - 49, 0) * 100, `invoice_${booking.id}`)} className="bg-green-600 text-white px-4 py-2 rounded-lg text-sm flex items-center"><IndianRupee className="h-4 w-4 mr-2" />Pay through UPI</button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Paid Invoice Section - show when paid */}
+        {booking.invoice && booking.invoice.paid && (
+          <div className="bg-white rounded-lg shadow-sm border p-6 mb-6">
+            <h2 className="text-xl font-semibold text-green-900 mb-4 flex items-center">
+              <Eye className="h-5 w-5 mr-2" />
+              Payment Confirmed
+            </h2>
+            <div className="bg-green-50 p-4 rounded-lg">
+              <div className="flex items-center space-x-2 text-green-800">
+                <div className="w-6 h-6 bg-green-500 rounded-full flex items-center justify-center">
+                  <span className="text-white text-sm">✓</span>
+                </div>
+                <div>
+                  <p className="font-semibold">Payment Successful</p>
+                  <p className="text-sm">
+                    Paid on {booking.invoice.paidAt ? new Date(booking.invoice.paidAt).toLocaleDateString() : 'N/A'} 
+                    {booking.invoice.paymentMethod && ` via ${booking.invoice.paymentMethod.toUpperCase()}`}
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
         )}

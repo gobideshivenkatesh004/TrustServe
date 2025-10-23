@@ -1,7 +1,7 @@
 import express from 'express';
 import Invoice from '../models/Invoice';
 import Booking from '../models/Booking';
-import { authenticateToken } from '../middleware/auth';
+import { authenticateToken, requireRole } from '../middleware/auth';
 
 interface AuthRequest extends express.Request {
   userId?: string;
@@ -9,6 +9,19 @@ interface AuthRequest extends express.Request {
 }
 
 const router = express.Router();
+
+// Get all invoices (admin only)
+router.get('/all', authenticateToken, requireRole(['admin']), async (req, res) => {
+  try {
+    const invoices = await Invoice.find()
+      .sort({ createdAt: -1 });
+    
+    res.json(invoices);
+  } catch (err: any) {
+    console.error('Get all invoices error:', err);
+    res.status(500).json({ error: err?.message || 'Failed to fetch invoices' });
+  }
+});
 
 // Get invoice for a specific booking
 router.get('/booking/:bookingId', authenticateToken, async (req: AuthRequest, res) => {

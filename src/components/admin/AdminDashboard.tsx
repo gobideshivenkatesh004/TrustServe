@@ -10,6 +10,8 @@ const AdminDashboard = () => {
   const [activeTab, setActiveTab] = useState('overview');
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [analyticsData, setAnalyticsData] = useState<any>(null);
+  const [realtimeData, setRealtimeData] = useState<any>(null);
   const { user, logout, isLoading } = useAuth();
   const { bookings, feedback, getTechnicians, getAllUsers, updateTechnicianVerification } = useData();
   const { addToast } = useToast();
@@ -36,6 +38,38 @@ const AdminDashboard = () => {
   console.log('AdminDashboard - allTechnicians:', allTechnicians.length);
   console.log('AdminDashboard - pending verifications:', allTechnicians.filter((t: any) => !t.verified).length);
 
+  const fetchAnalytics = async () => {
+    try {
+      const response = await fetch('http://localhost:5000/api/analytics/dashboard?period=30d', {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('trustserve_token')}`
+        }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setAnalyticsData(data);
+      }
+    } catch (error) {
+      console.error('Failed to fetch analytics:', error);
+    }
+  };
+
+  const fetchRealtimeData = async () => {
+    try {
+      const response = await fetch('http://localhost:5000/api/analytics/realtime', {
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('trustserve_token')}`
+        }
+      });
+      if (response.ok) {
+        const data = await response.json();
+        setRealtimeData(data);
+      }
+    } catch (error) {
+      console.error('Failed to fetch realtime data:', error);
+    }
+  };
+
   useEffect(() => {
     const loadUsers = async () => {
       try {
@@ -54,7 +88,70 @@ const AdminDashboard = () => {
       }
     };
     loadUsers();
+    fetchAnalytics();
+    fetchRealtimeData();
   }, [getAllUsers, refreshKey]);
+
+  // Calculate recent bookings safely
+  const getRecentBookings = () => {
+    if (!bookings || !Array.isArray(bookings)) return [];
+    return bookings
+      .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+      .slice(0, 10);
+  };
+
+  // Debug logging for revenue calculation
+  console.log('AdminDashboard - Total bookings:', bookings?.length || 0);
+  console.log('AdminDashboard - Bookings data:', bookings);
+  console.log('AdminDashboard - Sample booking:', bookings?.[0]);
+  const recentBookings = getRecentBookings();
+  console.log('AdminDashboard - Recent bookings:', recentBookings.length);
+  console.log('AdminDashboard - Recent bookings data:', recentBookings);
+  
+  // Debug booking status distribution
+  const statusCounts = bookings && Array.isArray(bookings) ? bookings.reduce((acc, booking) => {
+    acc[booking.status] = (acc[booking.status] || 0) + 1;
+    return acc;
+  }, {} as Record<string, number>) : {};
+  console.log('AdminDashboard - Booking status distribution:', statusCounts);
+  
+  const revenueCalculation = bookings && Array.isArray(bookings) ? bookings.reduce((sum, booking) => {
+    const invoiceTotal = booking.invoice?.total || booking.price || 0;
+    // Add ₹49 booking fee for each confirmed booking (paid upfront via Razorpay)
+    const bookingFee = booking.status === 'confirmed' || booking.status === 'in-progress' || booking.status === 'completed' ? 49 : 0;
+    const totalForBooking = invoiceTotal + bookingFee;
+    console.log(`Booking ${booking.id}: invoice=${invoiceTotal}, fee=${bookingFee}, total=${totalForBooking}, status=${booking.status}`);
+    return sum + totalForBooking;
+  }, 0) : 0;
+  
+  console.log('AdminDashboard - Calculated revenue:', revenueCalculation);
+
+  // Debug today's revenue calculation
+  const todayBookings = bookings && Array.isArray(bookings) ? bookings.filter(b => {
+    // Handle different date formats - booking.date is stored as YYYY-MM-DD
+    const bookingDate = b.date; // This is already in YYYY-MM-DD format
+    const todayDate = new Date().toISOString().split('T')[0]; // Get today in YYYY-MM-DD format
+    console.log(`Booking ${b.id} date: ${bookingDate}, Today: ${todayDate}, Match: ${bookingDate === todayDate}`);
+    return bookingDate === todayDate;
+  }) : [];
+  
+  console.log('AdminDashboard - Today bookings:', todayBookings.length, todayBookings);
+  
+  const todayRevenueCalculation = todayBookings.reduce((sum, booking) => {
+    const invoiceTotal = booking.invoice?.total || booking.price || 0;
+    const bookingFee = booking.status === 'confirmed' || booking.status === 'in-progress' || booking.status === 'completed' ? 49 : 0;
+    const totalForBooking = invoiceTotal + bookingFee;
+    console.log(`Today Booking ${booking.id}: invoice=${invoiceTotal}, fee=${bookingFee}, total=${totalForBooking}, status=${booking.status}`);
+    return sum + totalForBooking;
+  }, 0);
+  
+  console.log('AdminDashboard - Calculated today revenue:', todayRevenueCalculation);
+  
+  // Debug: Compare local vs backend calculations
+  console.log('AdminDashboard - Local total revenue:', revenueCalculation);
+  console.log('AdminDashboard - Backend total revenue:', analyticsData?.revenue?.totalRevenue || 0);
+  console.log('AdminDashboard - Local today revenue:', todayRevenueCalculation);
+  console.log('AdminDashboard - Backend today revenue:', realtimeData?.todayRevenue || 0);
 
   const stats = {
     totalBookings: bookings.length,
@@ -64,20 +161,9 @@ const AdminDashboard = () => {
     totalTechnicians: technicians.length,
     verifiedTechnicians: technicians.filter(t => t.verified).length,
     pendingVerifications: technicians.filter(t => !t.verified).length,
-    totalRevenue: bookings.reduce((sum, booking) => {
-      const invoiceTotal = booking.invoice?.total || booking.price || 0;
-      // Add ₹49 booking fee for each confirmed booking (paid upfront via Razorpay)
-      const bookingFee = booking.status === 'confirmed' || booking.status === 'in-progress' || booking.status === 'completed' ? 49 : 0;
-      return sum + invoiceTotal + bookingFee;
-    }, 0),
-    todayRevenue: bookings
-      .filter(b => new Date(b.date).toDateString() === new Date().toDateString())
-      .reduce((sum, booking) => {
-        const invoiceTotal = booking.invoice?.total || booking.price || 0;
-        // Add ₹49 booking fee for each confirmed booking (paid upfront via Razorpay)
-        const bookingFee = booking.status === 'confirmed' || booking.status === 'in-progress' || booking.status === 'completed' ? 49 : 0;
-        return sum + invoiceTotal + bookingFee;
-      }, 0)
+    // Use backend analytics data for consistent revenue calculation
+    totalRevenue: analyticsData?.revenue?.totalRevenue || 0,
+    todayRevenue: realtimeData?.todayRevenue || 0
   };
 
   const handleVerifyTechnician = async (id: string, verified: boolean) => {
@@ -129,10 +215,6 @@ const AdminDashboard = () => {
       default: return 'bg-gray-100 text-gray-800';
     }
   };
-
-  const recentBookings = bookings
-    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-    .slice(0, 10);
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -239,7 +321,7 @@ const AdminDashboard = () => {
                   <div className="bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition-shadow">
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-sm text-gray-600">Total Revenue</p>
+                        <p className="text-sm text-gray-600">Total Revenue (Razorpay)</p>
                         <p className="text-2xl font-bold text-green-600">₹{stats.totalRevenue.toLocaleString()}</p>
                       </div>
                       <Shield className="h-8 w-8 text-green-600" />
@@ -249,7 +331,7 @@ const AdminDashboard = () => {
                   <div className="bg-white rounded-lg shadow-sm p-6 hover:shadow-md transition-shadow">
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-sm text-gray-600">Today's Revenue</p>
+                        <p className="text-sm text-gray-600">Today's Revenue (Razorpay)</p>
                         <p className="text-2xl font-bold text-blue-600">₹{stats.todayRevenue.toLocaleString()}</p>
                       </div>
                       <Calendar className="h-8 w-8 text-blue-600" />
@@ -261,7 +343,7 @@ const AdminDashboard = () => {
                 <div className="bg-white rounded-lg shadow-sm p-6">
                   <h3 className="text-lg font-semibold text-gray-900 mb-4">Recent Bookings</h3>
                   <div className="space-y-3">
-                    {recentBookings.slice(0, 5).map((booking) => (
+                    {getRecentBookings().slice(0, 5).map((booking) => (
                       <div key={booking.id} className="flex justify-between items-center p-3 border rounded-lg hover:bg-gray-50 transition-colors">
                         <div>
                           <p className="font-medium text-gray-900 capitalize">
@@ -279,6 +361,9 @@ const AdminDashboard = () => {
                         </div>
                       </div>
                     ))}
+                    {getRecentBookings().length === 0 && (
+                      <p className="text-gray-500 text-center py-4">No recent bookings</p>
+                    )}
                   </div>
                 </div>
               </div>
@@ -297,7 +382,7 @@ const AdminDashboard = () => {
               <div className="bg-white rounded-lg shadow-sm p-6">
                 <h2 className="text-2xl font-bold text-gray-900 mb-6">All Bookings</h2>
                 <div className="space-y-4">
-                  {bookings.map((booking) => (
+                  {bookings && Array.isArray(bookings) ? bookings.map((booking) => (
                     <div key={booking.id} className="border rounded-lg p-4 hover:shadow-md transition-shadow">
                       <div className="flex justify-between items-start mb-2">
                         <div className="flex-1">
@@ -320,8 +405,8 @@ const AdminDashboard = () => {
                         </div>
                       </div>
                     </div>
-                  ))}
-                  {bookings.length === 0 && (
+                  )) : []}
+                  {(!bookings || bookings.length === 0) && (
                     <p className="text-gray-500 text-center py-8">No bookings found</p>
                   )}
                 </div>

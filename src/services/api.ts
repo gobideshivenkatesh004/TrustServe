@@ -70,7 +70,22 @@ class ApiService {
   }
 
   async getAllBookings() {
+    console.log('API - Fetching all bookings...');
     const response = await fetch(`${API_BASE_URL}/bookings/all`, {
+      headers: this.getAuthHeaders()
+    });
+    console.log('API - Bookings response status:', response.status);
+    if (!response.ok) {
+      console.error('API - Bookings fetch failed:', response.status, response.statusText);
+      throw new Error(`Failed to fetch bookings: ${response.status}`);
+    }
+    const data = await response.json();
+    console.log('API - Bookings data received:', data.length, data);
+    return data;
+  }
+
+  async getAllInvoices() {
+    const response = await fetch(`${API_BASE_URL}/invoices/all`, {
       headers: this.getAuthHeaders()
     });
     return response.json();

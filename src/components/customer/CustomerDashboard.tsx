@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { User, Calendar, Clock, Star, Settings, LogOut, Plus, Eye, Edit, Save, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useData } from '../../contexts/DataContext';
@@ -39,6 +39,19 @@ const CustomerDashboard = () => {
 
   const userBookings = bookings.filter(booking => booking.customerId === user?.id);
   const recentBookings = userBookings.slice(-3);
+  
+  // Debug logging
+  console.log('CustomerDashboard - Total bookings:', bookings.length);
+  console.log('CustomerDashboard - User bookings:', userBookings.length);
+  console.log('CustomerDashboard - Sample booking:', userBookings[0]);
+  console.log('CustomerDashboard - Bookings with invoices:', userBookings.filter(b => b.invoice));
+  console.log('CustomerDashboard - Paid invoices:', userBookings.filter(b => b.invoice?.paid));
+  
+  // Track bookings changes
+  useEffect(() => {
+    console.log('CustomerDashboard - Bookings state changed:', bookings.length, 'bookings');
+    console.log('CustomerDashboard - User bookings updated:', userBookings.length);
+  }, [bookings, userBookings]);
 
   const stats = {
     totalBookings: userBookings.length,

@@ -171,10 +171,57 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         
         // If admin, load all bookings and feedback
+        console.log('DataContext - User role check:', user?.role, 'is admin:', user?.role === 'admin');
         if (user?.role === 'admin') {
-          const allBookings = await api.getAllBookings();
-          if (Array.isArray(allBookings)) {
-            for (const b of allBookings) merged[b._id] = toBooking(b);
+          console.log('DataContext - Loading all bookings for admin...');
+          try {
+            const allBookings = await api.getAllBookings();
+            console.log('DataContext - Loaded bookings from API:', allBookings.length, allBookings);
+            console.log('DataContext - Sample booking:', allBookings[0]);
+            if (Array.isArray(allBookings)) {
+              for (const b of allBookings) merged[b._id] = toBooking(b);
+            }
+            console.log('DataContext - Merged bookings count:', Object.keys(merged).length);
+          } catch (error) {
+            console.error('DataContext - Error loading bookings:', error);
+          }
+        } else {
+          console.log('DataContext - Not admin user, skipping booking load. User role:', user?.role);
+        }
+          
+        // Load all invoices for admin and merge with bookings
+        if (user?.role === 'admin') {
+          const allInvoices = await api.getAllInvoices();
+          console.log('DataContext - Loaded invoices from API:', allInvoices.length, allInvoices);
+          console.log('DataContext - Sample invoice:', allInvoices[0]);
+          if (Array.isArray(allInvoices)) {
+            // Create a map of bookingId -> invoice
+            const invoiceMap = new Map();
+            allInvoices.forEach((invoice: any) => {
+              invoiceMap.set(invoice.bookingId, {
+                id: invoice._id,
+                items: invoice.items,
+                subtotal: invoice.subtotal,
+                platformFee: invoice.platformFee,
+                tax: invoice.tax,
+                total: invoice.total,
+                currency: invoice.currency,
+                paid: invoice.paid,
+                paidAt: invoice.paidAt,
+                paymentMethod: invoice.paymentMethod,
+                createdAt: invoice.createdAt
+              });
+            });
+            
+            // Merge invoices with bookings
+            let mergedCount = 0;
+            Object.keys(merged).forEach(bookingId => {
+              if (invoiceMap.has(bookingId)) {
+                merged[bookingId].invoice = invoiceMap.get(bookingId);
+                mergedCount++;
+              }
+            });
+            console.log('DataContext - Merged invoices with bookings:', mergedCount, 'out of', Object.keys(merged).length, 'bookings');
           }
           
           // Load all feedback for admin
@@ -203,10 +250,17 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const mergedIds = Object.keys(merged);
         for (const id of mergedIds) {
           try {
+            console.log('DataContext - Loading invoice for booking:', id);
             // Load invoice from backend
             const invoice = await api.getInvoiceForBooking(id);
             if (invoice) {
-              console.log('Loaded invoice for booking', id, ':', invoice);
+              console.log('DataContext - Loaded invoice for booking', id, ':', {
+                id: invoice._id,
+                paid: invoice.paid,
+                paidAt: invoice.paidAt,
+                paymentMethod: invoice.paymentMethod,
+                total: invoice.total
+              });
               const mb = merged[id];
               if (mb) {
                 mb.invoice = {
@@ -222,15 +276,27 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
                   paidAt: invoice.paidAt ? new Date(invoice.paidAt).toISOString() : undefined,
                   paymentMethod: invoice.paymentMethod
                 };
-                console.log('Set invoice on booking:', mb.invoice);
+                console.log('DataContext - Set invoice on booking:', {
+                  bookingId: id,
+                  invoicePaid: mb.invoice.paid,
+                  invoicePaidAt: mb.invoice.paidAt,
+                  invoicePaymentMethod: mb.invoice.paymentMethod
+                });
               }
             } else {
-              console.log('No invoice found for booking', id);
+              console.log('DataContext - No invoice found for booking', id);
             }
             
             // Also check for payment status
+            console.log('DataContext - Loading payment for booking:', id);
             const p = await api.getPaymentForBooking(id);
             if (p && p.status === 'paid') {
+              console.log('DataContext - Found paid payment for booking', id, ':', {
+                status: p.status,
+                amount: p.amount,
+                method: p.method,
+                createdAt: p.createdAt
+              });
               const mb = merged[id];
               if (mb) {
                 if (!mb.invoice) {
@@ -248,12 +314,25 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 }
                 mb.invoice.paid = true;
                 mb.invoice.paidAt = new Date(p.createdAt || Date.now()).toISOString();
+                mb.invoice.paymentMethod = p.method;
+                console.log('DataContext - Updated booking with payment status:', {
+                  bookingId: id,
+                  invoicePaid: mb.invoice.paid,
+                  invoicePaidAt: mb.invoice.paidAt,
+                  invoicePaymentMethod: mb.invoice.paymentMethod
+                });
               }
+            } else {
+              console.log('DataContext - No paid payment found for booking', id, 'Payment data:', p);
             }
-          } catch {}
+          } catch (error) {
+            console.error('DataContext - Error loading invoice/payment for booking', id, ':', error);
+          }
         }
         const list = Object.values(merged);
-        console.log('DataContext - Loaded bookings from API:', list.length, list);
+        console.log('DataContext - Final merged bookings:', list.length, list);
+        console.log('DataContext - User role:', user?.role);
+        console.log('DataContext - Setting bookings with:', list.length, 'bookings');
         setBookings(list);
         // Don't save to localStorage to avoid caching issues
       } catch (e) {
@@ -503,7 +582,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const persistBookings = (next: Booking[]) => {
+    console.log('DataContext - persistBookings called with:', next.length, 'bookings');
     setBookings(next);
+    console.log('DataContext - setBookings called, state should update');
     // Don't save to localStorage to avoid caching issues
   };
 
@@ -556,9 +637,23 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const markInvoicePaid: DataContextType['markInvoicePaid'] = async (bookingId, method) => {
+    console.log('DataContext - markInvoicePaid called:', { bookingId, method });
+    
+    // Show success toast
+    addToast({ 
+      type: 'success', 
+      title: 'Payment Successful', 
+      message: `Payment of ₹${bookings.find(b => b.id === bookingId)?.invoice?.total || 0} confirmed via ${method.toUpperCase()}` 
+    });
     const next = bookings.map(b => {
       if (b.id !== bookingId) return b;
       if (!b.invoice) return b;
+      console.log('DataContext - Updating booking invoice status:', {
+        bookingId: b.id,
+        currentPaid: b.invoice.paid,
+        newPaid: true,
+        paymentMethod: method
+      });
       return {
         ...b,
         invoice: {
@@ -570,30 +665,45 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         status: b.status === 'in-progress' ? 'completed' : b.status
       };
     });
+    console.log('DataContext - Updated bookings with payment status:', next.length);
+    console.log('DataContext - Updated booking details:', next.find(b => b.id === bookingId));
     persistBookings(next);
+    
+    // Force a re-render by updating the state again after a short delay
+    setTimeout(() => {
+      console.log('DataContext - Force refresh after payment update');
+      setBookings([...next]);
+    }, 100);
     // Persist payment to backend for analytics
     try {
       const paid = next.find(b => b.id === bookingId);
       if (paid && paid.invoice) {
+        console.log('DataContext - Found paid booking for backend save:', {
+          bookingId: paid.id,
+          invoicePaid: paid.invoice.paid,
+          invoiceTotal: paid.invoice.total,
+          paymentMethod: method
+        });
+        
         // Check if the booking ID is a valid MongoDB ObjectId (24 hex characters)
         const isValidObjectId = (id: string) => /^[0-9a-fA-F]{24}$/.test(id);
         
         if (!isValidObjectId(bookingId)) {
-          console.log('Skipping payment record - invalid ObjectId format:', bookingId);
+          console.log('DataContext - Skipping payment record - invalid ObjectId format:', bookingId);
           return;
         }
         
         if (!isValidObjectId(paid.customerId)) {
-          console.log('Skipping payment record - invalid customerId format:', paid.customerId);
+          console.log('DataContext - Skipping payment record - invalid customerId format:', paid.customerId);
           return;
         }
         
         if (paid.technicianId && !isValidObjectId(paid.technicianId)) {
-          console.log('Skipping payment record - invalid technicianId format:', paid.technicianId);
+          console.log('DataContext - Skipping payment record - invalid technicianId format:', paid.technicianId);
           return;
         }
         
-        console.log('Creating payment record:', {
+        console.log('DataContext - Creating payment record:', {
           bookingId,
           customerId: paid.customerId,
           technicianId: paid.technicianId,
@@ -601,6 +711,13 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           currency: paid.invoice.currency || 'INR',
           method
         });
+        
+        // Validate method before sending
+        const validMethods = ['card', 'upi', 'netbanking', 'cash'];
+        if (!validMethods.includes(method)) {
+          console.error('DataContext - Invalid payment method:', method, 'Valid methods:', validMethods);
+          throw new Error(`Invalid payment method: ${method}. Valid methods are: ${validMethods.join(', ')}`);
+        }
         const result = await api.createPayment({
           bookingId,
           customerId: paid.customerId,
@@ -609,10 +726,12 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           currency: paid.invoice.currency || 'INR',
           method
         });
-        console.log('Payment created successfully:', result);
+        console.log('DataContext - Payment created successfully:', result);
+      } else {
+        console.log('DataContext - No paid booking found for backend save');
       }
     } catch (error) {
-      console.error('Failed to save payment to backend:', error);
+      console.error('DataContext - Failed to save payment to backend:', error);
     }
   };
 

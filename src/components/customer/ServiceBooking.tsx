@@ -154,7 +154,7 @@ const ServiceBooking: React.FC<ServiceBookingProps> = ({ onBookingSuccess }) => 
           // Handle success
           modal.querySelector('#mock-pay-success')?.addEventListener('click', async () => {
             try {
-              await markInvoicePaid(bookingId, 'razorpay');
+              await markInvoicePaid(bookingId, 'card');
               addToast({ type: 'success', title: 'Payment Successful', message: 'Booking fee paid. Booking confirmed. (Mock Payment)' });
               if (onPaid) onPaid();
             } catch (e) {

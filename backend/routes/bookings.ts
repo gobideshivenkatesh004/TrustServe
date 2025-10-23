@@ -102,6 +102,7 @@ router.get('/all', authenticateToken, requireRole(['admin']), async (req, res) =
     const bookings = await Booking.find()
       .populate('customerId', 'name email phone')
       .populate('technicianId', 'name email phone rating')
+      .populate('invoice')
       .sort({ createdAt: -1 });
 
     res.json(bookings);

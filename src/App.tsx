@@ -72,11 +72,11 @@ function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <AuthProvider>
-          <DataProvider>
+        <DataProvider>
+          <AuthProvider>
             <AppContent />
-          </DataProvider>
-        </AuthProvider>
+          </AuthProvider>
+        </DataProvider>
       </ToastProvider>
     </ErrorBoundary>
   );
